@@ -7,6 +7,22 @@ import {
 import { isDbUnavailable } from "@/lib/db-unavailable";
 import { readSnapshot } from "@/lib/local-db";
 import { ItemForm } from "../ItemForm";
+import { readCachedSettings } from "@/lib/catalog-cache";
+
+function localRules() {
+  try {
+    const cached = readCachedSettings();
+    if (!cached) return undefined;
+    return {
+      eurToUsdRate: cached.eurToUsdRate || 0,
+      wholesaleOfNormalPercent: cached.wholesaleOfNormalPercent || 0,
+      wholesaleCostPlus: cached.wholesaleCostPlus || 0,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 
 type Props = {
   searchParams: Promise<{ barcode?: string; containerId?: string }>;
@@ -55,6 +71,7 @@ export default async function NewItemPage({ searchParams }: Props) {
   return (
     <ItemForm
       mode="create"
+      initialRules={localRules()}
       role={user.role}
       categories={categories}
       containers={containers}

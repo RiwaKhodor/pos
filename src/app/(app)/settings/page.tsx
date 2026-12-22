@@ -3,6 +3,7 @@ import { getSessionUser } from "@/lib/auth";
 import { getCachedStoreSettings } from "@/lib/data-cache";
 import { Role } from "@/lib/roles";
 import { SettingsForm } from "./SettingsForm";
+import { LabelSizeSettings } from "./LabelSizeSettings";
 import { readCachedSettings } from "@/lib/catalog-cache";
 
 export default async function SettingsPage() {
@@ -26,6 +27,8 @@ export default async function SettingsPage() {
         discAbove7000: cached.discAbove7000,
         discAbove10000: cached.discAbove10000,
         wholesaleOfNormalPercent: cached.wholesaleOfNormalPercent,
+        wholesaleCostPlus: cached.wholesaleCostPlus || 0,
+        unlimitedStock: cached.unlimitedStock === true,
       }
     : null;
   if (!settings) {
@@ -47,9 +50,18 @@ export default async function SettingsPage() {
         discAbove7000: 0,
         discAbove10000: 0,
         wholesaleOfNormalPercent: 0,
+        wholesaleCostPlus: 0,
+        unlimitedStock: false,
       };
     }
   }
 
-  return <SettingsForm settings={settings} />;
+  return (
+    <>
+      <SettingsForm settings={settings} />
+      <div className="desk-panel mt-3">
+        <LabelSizeSettings />
+      </div>
+    </>
+  );
 }

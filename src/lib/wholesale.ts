@@ -5,14 +5,42 @@ export function wholesaleFromPercent(normalPrice: number, ofNormalPercent: numbe
   return Number(((normalPrice * pct) / 100).toFixed(2));
 }
 
-/** Keep a typed wholesale, otherwise fill from Preferences % of Normal. */
+/** Round UP to the next .00 / .25 / .50 / .75 (so the margin never shrinks). */
+export function roundUpToQuarter(value: number) {
+  if (!(value > 0)) return 0;
+  return Math.ceil(Number((value * 4).toFixed(6)) - 1e-9) / 4;
+}
+
+/** Wholesale = Cost $ + Preferences amount, rounded up to a quarter. */
+export function wholesaleFromCost(cost: number, costPlus: number) {
+  if (!(costPlus > 0) || !(cost > 0)) return 0;
+  return roundUpToQuarter(cost + costPlus);
+}
+
+/**
+ * The calculated wholesale: Cost $ + amount when that rule is set in Preferences,
+ * otherwise Normal × %.
+ */
+export function calculatedWholesalePrice(opts: {
+  normalPrice: number;
+  cost: number;
+  ofNormalPercent: number;
+  costPlus: number;
+}) {
+  if (opts.costPlus > 0) return wholesaleFromCost(opts.cost, opts.costPlus);
+  return wholesaleFromPercent(opts.normalPrice, opts.ofNormalPercent);
+}
+
+/** Keep a typed wholesale, otherwise fill from the Preferences rule. */
 export function filledWholesalePrice(
   normalPrice: number,
   givenWholesale: number,
-  ofNormalPercent: number
+  ofNormalPercent: number,
+  cost = 0,
+  costPlus = 0
 ) {
   if (givenWholesale > 0) return givenWholesale;
-  return wholesaleFromPercent(normalPrice, ofNormalPercent);
+  return calculatedWholesalePrice({ normalPrice, cost, ofNormalPercent, costPlus });
 }
 
 /** Item wholesale if set, otherwise Preferences % of Normal. */

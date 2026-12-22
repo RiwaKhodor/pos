@@ -271,7 +271,17 @@ async function replay(op: Pending) {
   if (op.kind === "settings") {
     // The Prisma client may not know this column; write it with raw SQL so the
     // queued save does not fail forever and keep re-applying an old snapshot.
-    const { wholesaleOfNormalPercent, ...settings } = body as CachedSettings;
+    const { wholesaleOfNormalPercent, wholesaleCostPlus, ...settings } = body as CachedSettings;
+    const plus = Number(wholesaleCostPlus);
+    if (Number.isFinite(plus) && plus >= 0) {
+      try {
+        await prisma.$executeRawUnsafe(
+          `ALTER TABLE "StoreSettings" ADD COLUMN IF NOT EXISTS "wholesaleCostPlus" DECIMAL(8,2) NOT NULL DEFAULT 0`
+        );
+      } catch {
+        /* column exists */
+      }
+    }
     await prisma.storeSettings.upsert({
       where: { id: "default" },
       update: settings,
@@ -288,6 +298,12 @@ async function replay(op: Pending) {
       }
       await prisma.$executeRawUnsafe(
         `UPDATE "StoreSettings" SET "wholesaleOfNormalPercent" = ${Math.min(100, pct)} WHERE id = 'default'`
+      );
+    }
+    if (Number.isFinite(plus) && plus >= 0) {
+      await prisma.$executeRawUnsafe(
+        `UPDATE "StoreSettings" SET "wholesaleCostPlus" = $1 WHERE id = 'default'`,
+        Math.min(1000, plus)
       );
     }
     return;

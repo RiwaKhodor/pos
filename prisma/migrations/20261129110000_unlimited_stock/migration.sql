@@ -1,0 +1,1 @@
+ALTER TABLE "StoreSettings" ADD COLUMN IF NOT EXISTS "unlimitedStock" BOOLEAN NOT NULL DEFAULT false;

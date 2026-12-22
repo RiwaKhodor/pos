@@ -12,10 +12,12 @@ import {
 import { isOwnerWeb } from "@/lib/host";
 import { prisma } from "@/lib/prisma";
 import { toNum } from "@/lib/money";
+import { loadCostEurMap } from "@/lib/cost-eur";
 
 export default async function ItemsPage() {
   const user = await getSessionUser();
   if (!user) redirect("/login");
+  const costEurById = await loadCostEurMap();
   if (isOwnerWeb()) {
     if (user.role !== Role.OWNER) redirect("/login");
     const products = await prisma.product.findMany({
@@ -56,6 +58,7 @@ export default async function ItemsPage() {
           onlinePrice: toNum(item.onlinePrice),
           retailPrice: toNum(item.retailPrice),
           cost: toNum(item.cost),
+          costEur: costEurById.get(item.id) || 0,
           customsDuty: toNum(item.customsDuty),
           stock: item.stock,
           lowStockAt: item.lowStockAt,
@@ -140,7 +143,10 @@ export default async function ItemsPage() {
 
   return (
     <ItemsList
-      initialItems={initialItems}
+      initialItems={initialItems.map((item) => ({
+        ...item,
+        costEur: costEurById.get(item.id) || 0,
+      }))}
       canManage={user.role === Role.OWNER}
       viewerId={user.id}
     />

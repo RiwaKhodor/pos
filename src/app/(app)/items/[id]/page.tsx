@@ -9,8 +9,25 @@ import { isDbUnavailable } from "@/lib/db-unavailable";
 import { readItemEditor } from "@/lib/catalog-cache";
 import { readSnapshot } from "@/lib/local-db";
 import { prisma } from "@/lib/prisma";
+import { getProductCostEur } from "@/lib/cost-eur";
 import { CorrectItem } from "../CorrectItem";
 import { ItemForm } from "../ItemForm";
+import { readCachedSettings } from "@/lib/catalog-cache";
+
+function localRules() {
+  try {
+    const cached = readCachedSettings();
+    if (!cached) return undefined;
+    return {
+      eurToUsdRate: cached.eurToUsdRate || 0,
+      wholesaleOfNormalPercent: cached.wholesaleOfNormalPercent || 0,
+      wholesaleCostPlus: cached.wholesaleCostPlus || 0,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -152,9 +169,15 @@ export default async function EditItemPage({ params }: Params) {
     }
   }
 
+  const costEur = await getProductCostEur(product.id);
+  // Same lot the form uses for the item's cost: first with stock, else the first.
+  const pricedLotId =
+    (product.stockLots.find((lot) => Number(lot.quantity) > 0) || product.stockLots[0])?.id;
+
   return (
     <ItemForm
       mode="edit"
+      initialRules={localRules()}
       categories={categories}
       containers={containers}
       role={Role.OWNER}
@@ -188,14 +211,28 @@ export default async function EditItemPage({ params }: Params) {
         trackQty: product.trackQty,
         description: product.description || "",
       }}
-      initialLots={product.stockLots.map((lot) => ({
-        id: lot.id,
-        containerId: lot.containerId || "",
-        quantity: String(lot.quantity),
-        costEur: "",
-        cost: String(lot.cost),
-        customsDuty: String(lot.customsDuty),
-      }))}
+      initialLots={
+        product.stockLots.length > 0
+          ? product.stockLots.map((lot) => ({
+              id: lot.id,
+              containerId: lot.containerId || "",
+              quantity: String(lot.quantity),
+              // The saved euro cost belongs to the lot whose cost the item shows.
+              costEur: costEur > 0 && lot.id === pricedLotId ? String(costEur) : "",
+              cost: String(lot.cost),
+              customsDuty: String(lot.customsDuty),
+            }))
+          : [
+              // No stock rows (quantity 0, no container): show the item's own cost.
+              {
+                containerId: product.containerId || "",
+                quantity: "0",
+                costEur: costEur > 0 ? String(costEur) : "",
+                cost: String(product.cost),
+                customsDuty: String(product.customsDuty),
+              },
+            ]
+      }
     />
   );
 }

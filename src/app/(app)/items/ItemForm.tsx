@@ -7,7 +7,7 @@ import { isCompleteBarcode } from "@/lib/gtin";
 import { customsFromContainer } from "@/lib/container-duty";
 import { DEFAULT_EUR_TO_USD, eurToUsd, formatUsd, roundMoney } from "@/lib/fx";
 import { Role } from "@/lib/roles";
-import { wholesaleFromPercent } from "@/lib/wholesale";
+import { calculatedWholesalePrice } from "@/lib/wholesale";
 
 type Category = { id: string; name: string };
 type ContainerOption = {
@@ -83,6 +83,7 @@ export function ItemForm({
   containers,
   initial,
   initialLots,
+  initialRules,
   mode,
   role = Role.OWNER,
 }: {
@@ -90,6 +91,12 @@ export function ItemForm({
   containers: ContainerOption[];
   initial?: Partial<ItemFormValues>;
   initialLots?: ItemLot[];
+  /** Preferences read from this PC's copy, so the form is right from the first keystroke. */
+  initialRules?: {
+    eurToUsdRate: number;
+    wholesaleOfNormalPercent: number;
+    wholesaleCostPlus: number;
+  };
   mode: "create" | "edit";
   role?: Role;
 }) {
@@ -127,8 +134,17 @@ export function ItemForm({
     quantity: number;
   } | null>(null);
   const [printingLabel, setPrintingLabel] = useState(false);
-  const [eurToUsdRate, setEurToUsdRate] = useState(DEFAULT_EUR_TO_USD);
-  const [wholesaleOfNormalPercent, setWholesaleOfNormalPercent] = useState(0);
+  const [eurToUsdRate, setEurToUsdRate] = useState(
+    initialRules?.eurToUsdRate && initialRules.eurToUsdRate > 0
+      ? initialRules.eurToUsdRate
+      : DEFAULT_EUR_TO_USD
+  );
+  const [wholesaleOfNormalPercent, setWholesaleOfNormalPercent] = useState(
+    initialRules?.wholesaleOfNormalPercent || 0
+  );
+  const [wholesaleCostPlus, setWholesaleCostPlus] = useState(
+    initialRules?.wholesaleCostPlus || 0
+  );
   const [arrivalOf, setArrivalOf] = useState<string | null>(null);
   const [lotRows, setLotRows] = useState<ItemLot[]>(
     initialLots && initialLots.length > 0
@@ -143,11 +159,39 @@ export function ItemForm({
           },
         ]
   );
+  // Latest form values, read by the barcode check when its slow answer arrives.
+  const formRef = useRef(form);
+  const lotRowsRef = useRef(lotRows);
+  useEffect(() => {
+    formRef.current = form;
+    lotRowsRef.current = lotRows;
+  }, [form, lotRows]);
   useEffect(() => {
     if (mode === "create") {
       barcodeRef.current?.focus();
     }
   }, [mode]);
+
+  // If the € → $ rate arrives (or changes) after a euro cost was typed, redo Cost $.
+  const lastRate = useRef(eurToUsdRate);
+  useEffect(() => {
+    if (lastRate.current === eurToUsdRate) return;
+    lastRate.current = eurToUsdRate;
+    setLotRows((rows) =>
+      rows.map((row) => {
+        const eur = Number(row.costEur);
+        if (!(eur > 0)) return row;
+        const usd = String(eurToUsd(eur, eurToUsdRate));
+        if (usd === row.cost) return row;
+        const next = { ...row, cost: usd };
+        const duty = dutyFor(next.containerId, usd);
+        if (duty != null) next.customsDuty = String(duty);
+        return next;
+      })
+    );
+    // dutyFor only reads the containers list, which does not change here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eurToUsdRate]);
 
   useEffect(() => {
     void fetch("/api/auth/me")
@@ -155,27 +199,57 @@ export function ItemForm({
       .then((data) => {
         const pct = Number(data.wholesaleOfNormalPercent);
         if (Number.isFinite(pct) && pct > 0) setWholesaleOfNormalPercent(pct);
+        const plus = Number(data.wholesaleCostPlus);
+        if (Number.isFinite(plus) && plus > 0) setWholesaleCostPlus(plus);
       })
       .catch(() => undefined);
     void fetch("/api/settings")
       .then((res) => res.json())
       .then((data) => {
-        const rate = Number(data.settings?.eurToUsdRate);
+        if (!data.settings) return;
+        const rate = Number(data.settings.eurToUsdRate);
         if (Number.isFinite(rate) && rate > 0) setEurToUsdRate(rate);
-        const pct = Number(data.settings?.wholesaleOfNormalPercent);
-        if (Number.isFinite(pct) && pct > 0) setWholesaleOfNormalPercent(pct);
+        const pct = Number(data.settings.wholesaleOfNormalPercent);
+        if (Number.isFinite(pct)) setWholesaleOfNormalPercent(Math.max(0, pct));
+        const plus = Number(data.settings?.wholesaleCostPlus);
+        if (Number.isFinite(plus)) setWholesaleCostPlus(Math.max(0, plus));
       })
       .catch(() => undefined);
   }, []);
 
+  // false = Wholesale Price follows the Preferences rule; true = the user typed their own.
+  // null = an existing item: decided once the rule is known (keep a custom saved price).
+  const [wholesaleManual, setWholesaleManual] = useState<boolean | null>(
+    mode === "create" ? false : null
+  );
+  const pricedLot = lotRows.find((lot) => Number(lot.quantity) > 0) || lotRows[0];
+  const wholesaleRuleSet = wholesaleCostPlus > 0 || wholesaleOfNormalPercent > 0;
+  const wholesaleRuleText =
+    wholesaleCostPlus > 0
+      ? `Cost $ + $${wholesaleCostPlus.toFixed(2)}, rounded up to a quarter`
+      : `${wholesaleOfNormalPercent}% of normal`;
+  const calculatedWholesale = calculatedWholesalePrice({
+    normalPrice: Number(form.price) || 0,
+    cost: Number(pricedLot?.cost) || 0,
+    ofNormalPercent: wholesaleOfNormalPercent,
+    costPlus: wholesaleCostPlus,
+  });
+
   useEffect(() => {
-    if (!(wholesaleOfNormalPercent > 0)) return;
-    const ws = wholesaleFromPercent(Number(form.price) || 0, wholesaleOfNormalPercent);
-    if (!(ws > 0)) return;
+    if (wholesaleManual !== null || !wholesaleRuleSet) return;
+    const saved = Number(form.wholesalePrice) || 0;
+    setWholesaleManual(saved > 0 && Math.abs(saved - calculatedWholesale) > 0.005);
+  }, [wholesaleManual, wholesaleRuleSet, calculatedWholesale, form.wholesalePrice]);
+
+  useEffect(() => {
+    if (wholesaleManual !== false) return;
+    if (!(calculatedWholesale > 0)) return;
     setForm((prev) =>
-      prev.wholesalePrice === String(ws) ? prev : { ...prev, wholesalePrice: String(ws) }
+      prev.wholesalePrice === String(calculatedWholesale)
+        ? prev
+        : { ...prev, wholesalePrice: String(calculatedWholesale) }
     );
-  }, [form.price, wholesaleOfNormalPercent]);
+  }, [calculatedWholesale, wholesaleManual]);
 
   // While a scanned barcode has no name, check every 30 s whether the background
   // search (on this PC or another one) found it, and fill it in.
@@ -301,6 +375,11 @@ export function ItemForm({
     lastLookupCode.current = code;
 
     if (mode === "create") {
+      // What the form looked like when the check started. Anything typed while
+      // waiting for the store's answer is kept, not overwritten by the saved item.
+      const formAtScan = formRef.current;
+      const lotsAtScan = lotRowsRef.current;
+      setScanHint("Checking this barcode in the store…");
       let res: Response;
       try {
         res = await fetch(`/api/products?q=${encodeURIComponent(code)}`);
@@ -351,9 +430,16 @@ export function ItemForm({
           showInPos?: boolean;
           trackQty?: boolean;
           description?: string | null;
+          cost?: number | string;
+          costEur?: number | string;
+          customsDuty?: number | string;
+          containerId?: string | null;
         };
         setArrivalOf(item.id);
-        setForm((prev) => ({
+        // Keep this item's saved wholesale if it is a custom one.
+        setWholesaleManual(null);
+        setForm((prev) => {
+          const saved: ItemFormValues = {
           ...prev,
           id: item.id,
           name: item.name || prev.name,
@@ -374,19 +460,41 @@ export function ItemForm({
           showInPos: item.showInPos !== false,
           trackQty: item.trackQty !== false,
           description: item.description || "",
-        }));
-        setLotRows([
-          {
-            containerId: "",
-            quantity: "",
-            costEur: "",
-            cost: "",
-            customsDuty: "0",
-          },
+          };
+          // Keep every field the user changed while the store was answering.
+          const merged = { ...saved } as Record<string, unknown>;
+          for (const key of Object.keys(prev) as (keyof ItemFormValues)[]) {
+            if (key === "id") continue;
+            if (prev[key] !== formAtScan[key]) merged[key] = prev[key];
+          }
+          return merged as ItemFormValues;
+        });
+        // Show this item's saved cost (€ and $) and customs. If it has none yet, keep
+        // what was typed for the last item. Only the arrived quantity starts empty.
+        const savedCost = Number(item.cost) || 0;
+        const savedEur =
+          Number(item.costEur) ||
+          (savedCost > 0 && eurToUsdRate > 0 ? roundMoney(savedCost / eurToUsdRate) : 0);
+        setLotRows((rows) => JSON.stringify(rows) !== JSON.stringify(lotsAtScan) ? rows : [
+          savedCost > 0
+            ? {
+                containerId: item.containerId || rows[0]?.containerId || "",
+                quantity: "",
+                costEur: savedEur > 0 ? String(savedEur) : "",
+                cost: String(savedCost),
+                customsDuty: String(Number(item.customsDuty) || 0),
+              }
+            : {
+                containerId: rows[0]?.containerId || "",
+                quantity: "",
+                costEur: rows[0]?.costEur || "",
+                cost: rows[0]?.cost || "",
+                customsDuty: rows[0]?.customsDuty || "0",
+              },
         ]);
         setError("");
         setScanHint(
-          "This item is already in the store. Type how many arrived, the cost, and the customs. A container is optional. Older stock still sells first."
+          "This item is already in the store. To add stock, type how many arrived, the cost, and the customs (all optional — leave the quantity empty to just save the item). A container is optional. Older stock still sells first."
         );
         return;
       }
@@ -404,6 +512,9 @@ export function ItemForm({
     const name = (opts.name || "").trim();
     if (!barcode && !name) return;
     const seq = ++lookupSeq.current;
+    // Values when the search started: anything typed while it runs is kept.
+    const formAtLookup = formRef.current;
+    const lotsAtLookup = lotRowsRef.current;
     setScanHint(
       barcode
         ? "Looking up the company barcode… rare items are searched on the web and can take up to a minute."
@@ -448,9 +559,17 @@ export function ItemForm({
           : prev.description.trim()
             ? prev.description
             : data.description || prev.description;
-        return { ...prev, name: nextName, description: nextDescription };
+        return {
+          ...prev,
+          name: prev.name !== formAtLookup.name ? prev.name : nextName,
+          description:
+            prev.description !== formAtLookup.description ? prev.description : nextDescription,
+        };
       });
-      fillFirstLotCosts(data.priceEur, data.priceUsd);
+      // Only fill the shop price if the cost was not typed while searching.
+      if (JSON.stringify(lotRowsRef.current) === JSON.stringify(lotsAtLookup)) {
+        fillFirstLotCosts(data.priceEur, data.priceUsd);
+      }
       if (
         itemId &&
         !(form.description || "").trim() &&
@@ -508,13 +627,9 @@ export function ItemForm({
       return;
     }
     const receiving = mode === "create" && Boolean(arrivalOf);
-    if (receiving) {
-      const arrival = lotRows[0];
-      if (!(Number(arrival?.quantity) > 0)) {
-        setError("Enter how many pieces arrived.");
-        return;
-      }
-    }
+    // Quantity is optional: an existing item saved with no quantity just keeps its
+    // details (name, prices…) and adds no stock.
+    const skipArrival = receiving && !(Number(lotRows[0]?.quantity) > 0);
     setSaving(true);
     const creating = mode === "create" && !form.id && !receiving;
     const payload: Record<string, unknown> = {
@@ -544,7 +659,7 @@ export function ItemForm({
             })),
           }
         : {}),
-      ...(receiving
+      ...(receiving && !skipArrival
         ? {
             appendLot: {
               containerId: lotRows[0]?.containerId || null,
@@ -560,16 +675,31 @@ export function ItemForm({
       const priced =
         lotRows.find((lot) => Number(lot.quantity) > 0) || lotRows[0];
       payload.cost = Number(priced?.cost || 0);
+      payload.costEur = Number(priced?.costEur || 0);
       payload.customsDuty = Number(priced?.customsDuty || 0);
-      payload.wholesalePrice =
-        Number(form.wholesalePrice || 0) ||
-        wholesaleFromPercent(Number(form.price) || 0, wholesaleOfNormalPercent);
+      payload.wholesalePrice = Number(form.wholesalePrice || 0) || calculatedWholesale;
       payload.onlinePrice = Number(form.onlinePrice || 0);
       payload.retailPrice = Number(form.retailPrice || 0);
       payload.maxDiscountPercent =
         form.maxDiscountPercent.trim() === ""
           ? null
           : Math.min(100, Math.max(0, Number(form.maxDiscountPercent)));
+    }
+    if (skipArrival) {
+      // No arrival: never touch the item's stock or container. A cost typed here is
+      // still saved on the item; an empty cost box leaves the saved cost as it is.
+      delete payload.stock;
+      delete payload.containerId;
+      const typed = lotRows[0];
+      if (Number(typed?.cost) > 0) {
+        payload.cost = Number(typed.cost);
+        payload.costEur = Number(typed.costEur || 0);
+        payload.customsDuty = Number(typed.customsDuty || 0);
+      } else {
+        delete payload.cost;
+        delete payload.costEur;
+        delete payload.customsDuty;
+      }
     }
 
     const res = await fetch(
@@ -588,7 +718,9 @@ export function ItemForm({
       return false;
     }
 
-    if (receiving) {
+    if (skipArrival) {
+      setSuccess(`Saved ${data.product?.name || "the item"}. No new stock was added.`);
+    } else if (receiving) {
       const madeBarcode = String(data.product?.barcode || form.barcode || "");
       const arrived = Math.min(
         200,
@@ -615,9 +747,8 @@ export function ItemForm({
           `Added to ${data.product?.name || "the item"}. Older stock still sells first.`
         );
       }
-      setLotRows([
-        { containerId: "", quantity: "", costEur: "", cost: "", customsDuty: "0" },
-      ]);
+      // Keep the cost fields for the next scan; only the quantity is cleared.
+      setLotRows((rows) => [{ ...rows[0], id: undefined, quantity: "" }]);
     } else if (creating && data.product?.id) {
       const madeBarcode = String(data.product.barcode || form.barcode || "");
       setForm((prev) => ({
@@ -786,9 +917,13 @@ export function ItemForm({
                 onChange={(e) => {
                   const value = e.target.value;
                   setField("barcode", value);
-                  if (arrivalOf) {
+                  // A new barcode on New Item is a new item: forget the item just saved
+                  // (or received) so Save creates a new one instead of overwriting it.
+                  // Everything else typed stays filled in.
+                  if (mode === "create" && (arrivalOf || form.id)) {
                     setArrivalOf(null);
                     setForm((prev) => ({ ...prev, id: undefined }));
+                    setLotRows((rows) => rows.map((row) => ({ ...row, id: undefined })));
                   }
                   if (barcodeLookupTimer.current) {
                     clearTimeout(barcodeLookupTimer.current);
@@ -1124,17 +1259,17 @@ export function ItemForm({
           <fieldset className="desk-fieldset">
             <legend>Wholesale</legend>
             <p className="mb-2 text-[11px] text-slate-500">
-              {wholesaleOfNormalPercent > 0
-                ? `Wholesale Price fills from Normal Price × ${wholesaleOfNormalPercent}% (Preferences). Change Normal Price and this number updates. You can still type a different wholesale.`
-                : "Set Wholesale % of normal in Preferences. Then Wholesale Price fills from Normal Price on every item."}
+              {wholesaleRuleSet
+                ? wholesaleManual
+                  ? `You typed your own Wholesale Price, so it stays as you entered it. Calculated would be $${calculatedWholesale.toFixed(2)} (${wholesaleRuleText}).`
+                  : `Wholesale Price is calculated: ${wholesaleRuleText} (Preferences). Keep it, or type a different price to replace it.`
+                : "Set a wholesale rule in Preferences (Cost $ + amount, or % of normal). Then Wholesale Price fills on every item."}
             </p>
             {fullItemForm ? (
               <div className="desk-form-row">
                 <label htmlFor="wholesale">
                   Wholesale Price
-                  {wholesaleOfNormalPercent > 0
-                    ? ` (${wholesaleOfNormalPercent}% of normal)`
-                    : ""}
+                  {wholesaleRuleSet ? ` (${wholesaleRuleText})` : ""}
                 </label>
                 <input
                   id="wholesale"
@@ -1142,10 +1277,24 @@ export function ItemForm({
                   step="0.01"
                   min="0"
                   value={form.wholesalePrice}
-                  onChange={(e) =>
-                    setField("wholesalePrice", e.target.value)
-                  }
+                  onChange={(e) => {
+                    // Typing your own price stops the automatic calculation for this item.
+                    setWholesaleManual(true);
+                    setField("wholesalePrice", e.target.value);
+                  }}
                 />
+                {wholesaleManual && calculatedWholesale > 0 ? (
+                  <button
+                    type="button"
+                    className="desk-btn ml-2"
+                    onClick={() => {
+                      setWholesaleManual(false);
+                      setField("wholesalePrice", String(calculatedWholesale));
+                    }}
+                  >
+                    Use calculated (${calculatedWholesale.toFixed(2)})
+                  </button>
+                ) : null}
               </div>
             ) : null}
             <div className="desk-form-row">

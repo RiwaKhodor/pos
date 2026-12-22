@@ -126,6 +126,10 @@ export default function PosPage() {
   const [pricingMode, setPricingMode] = useState<PricingMode>("REGULAR");
   const [tierPercents, setTierPercents] = useState<TierPercents>(EMPTY_TIERS);
   const [wholesaleOfNormalPercent, setWholesaleOfNormalPercent] = useState(0);
+  // Preferences → Unlimited quantity: sell any amount, even past the stock on hand.
+  const [unlimitedStock, setUnlimitedStock] = useState(false);
+  const limitsStock = (product: object) =>
+    !unlimitedStock && (product as { trackQty?: boolean }).trackQty !== false;
   const [pricingLocked, setPricingLocked] = useState(false);
   const [discountInput, setDiscountInput] = useState("");
   const [editingQtyId, setEditingQtyId] = useState<string | null>(null);
@@ -180,6 +184,7 @@ export default function PosPage() {
       setTaxRate(Number(me.taxRate) || 0);
       if (me.priceTiers) setTierPercents({ ...EMPTY_TIERS, ...me.priceTiers });
       setWholesaleOfNormalPercent(Number(me.wholesaleOfNormalPercent) || 0);
+      setUnlimitedStock(me.unlimitedStock === true);
       setProducts(productsData.products || []);
       const list: PaymentMethod[] = methodsData.methods || [];
       setMethods(list);
@@ -364,7 +369,7 @@ export default function PosPage() {
           setStatus(addErr);
           return prev;
         }
-        if (wantedTotal > product.stock) {
+        if (limitsStock(product) && wantedTotal > product.stock) {
           blocked = true;
           showStockPopup(product.name, wantedTotal, product.stock);
           if (product.stock > existing.quantity) {
@@ -382,12 +387,12 @@ export default function PosPage() {
             : line
         );
       }
-      if (product.stock < 1) {
+      if (limitsStock(product) && product.stock < 1) {
         blocked = true;
         showStockPopup(product.name, amount, 0);
         return prev;
       }
-      if (amount > product.stock) {
+      if (limitsStock(product) && amount > product.stock) {
         blocked = true;
         showStockPopup(product.name, amount, product.stock);
         const qtyOnHand = product.stock;
@@ -525,7 +530,7 @@ export default function PosPage() {
       // keep cart stock if refresh fails
     }
 
-    if (trackQty && wanted > available) {
+    if (trackQty && !unlimitedStock && wanted > available) {
       showStockPopup(line.name, wanted, available);
       if (available >= 1 && available !== line.quantity) {
         setCart((prev) =>

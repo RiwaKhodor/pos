@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { consumeFifo } from "@/lib/stock-lots";
 import { toNum } from "@/lib/money";
 import { isDbUnavailable } from "@/lib/db-unavailable";
-import { catalogSyncedAt, refreshCatalogFromSupabase } from "@/lib/catalog-cache";
+import { catalogSyncedAt, readCachedSettings, refreshCatalogFromSupabase } from "@/lib/catalog-cache";
 import { flushPendingOps, reapplyPendingOps } from "@/lib/offline-ops";
 import { flushPushOutbox } from "@/lib/push";
 import { getMeta, maybeBackupLocalDb, readSnapshot, setMeta, vanoDataDir } from "@/lib/local-db";
@@ -73,6 +73,12 @@ async function uploadSale(payload: LocalSalePayload) {
   if (existing) return false;
 
   let conflict = false;
+  let unlimited = false;
+  try {
+    unlimited = readCachedSettings()?.unlimitedStock === true;
+  } catch {
+    unlimited = false;
+  }
   await prisma.$transaction(
     async (tx) => {
       const lines = [];
@@ -83,7 +89,8 @@ async function uploadSale(payload: LocalSalePayload) {
         if (!product) {
           throw new Error(`Product is no longer on the server: ${line.name}`);
         }
-        if (product.trackQty && product.stock < line.quantity) conflict = true;
+        // Selling past stock is expected when Unlimited quantity is on: not a conflict.
+        if (product.trackQty && !unlimited && product.stock < line.quantity) conflict = true;
         const consumed = product.trackQty
           ? await consumeFifo(tx, product, line.quantity)
           : { unitCost: line.unitCost, allocations: [] };

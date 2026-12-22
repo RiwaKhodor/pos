@@ -19,6 +19,8 @@ type Settings = {
   discAbove7000: number;
   discAbove10000: number;
   wholesaleOfNormalPercent: number;
+  wholesaleCostPlus?: number;
+  unlimitedStock?: boolean;
 };
 
 export function SettingsForm({ settings }: { settings: Settings }) {
@@ -37,19 +39,28 @@ export function SettingsForm({ settings }: { settings: Settings }) {
     discAbove7000: String(settings.discAbove7000 || ""),
     discAbove10000: String(settings.discAbove10000 || ""),
     wholesaleOfNormalPercent: String(settings.wholesaleOfNormalPercent || ""),
+    wholesaleCostPlus: String(settings.wholesaleCostPlus || ""),
   });
+  const [unlimitedStock, setUnlimitedStock] = useState(settings.unlimitedStock === true);
   // The page may render from a stale local cache; load the real saved %.
   useEffect(() => {
     void fetch("/api/settings")
       .then((res) => res.json())
       .then((data) => {
         const pct = Number(data.settings?.wholesaleOfNormalPercent);
-        if (!Number.isFinite(pct) || !(pct > 0)) return;
-        setForm((prev) =>
-          String(prev.wholesaleOfNormalPercent).trim() === ""
-            ? { ...prev, wholesaleOfNormalPercent: String(pct) }
-            : prev
-        );
+        if (typeof data.settings?.unlimitedStock === "boolean") {
+          setUnlimitedStock(data.settings.unlimitedStock);
+        }
+        const plus = Number(data.settings?.wholesaleCostPlus);
+        setForm((prev) => ({
+          ...prev,
+          ...(Number.isFinite(pct) && pct > 0 && String(prev.wholesaleOfNormalPercent).trim() === ""
+            ? { wholesaleOfNormalPercent: String(pct) }
+            : {}),
+          ...(Number.isFinite(plus) && plus > 0 && String(prev.wholesaleCostPlus).trim() === ""
+            ? { wholesaleCostPlus: String(plus) }
+            : {}),
+        }));
       })
       .catch(() => undefined);
   }, []);
@@ -83,6 +94,12 @@ export function SettingsForm({ settings }: { settings: Settings }) {
           String(form.wholesaleOfNormalPercent).trim() === ""
             ? null
             : Number(form.wholesaleOfNormalPercent),
+        unlimitedStock,
+        // Empty box = keep the saved amount. Type 0 to turn the cost rule off.
+        wholesaleCostPlus:
+          String(form.wholesaleCostPlus).trim() === ""
+            ? null
+            : Number(form.wholesaleCostPlus),
       }),
     });
     const data = await res.json();
@@ -96,6 +113,13 @@ export function SettingsForm({ settings }: { settings: Settings }) {
       setForm((prev) => ({
         ...prev,
         wholesaleOfNormalPercent: saved > 0 ? String(saved) : "",
+      }));
+    }
+    const savedPlus = Number(data.settings?.wholesaleCostPlus);
+    if (Number.isFinite(savedPlus)) {
+      setForm((prev) => ({
+        ...prev,
+        wholesaleCostPlus: savedPlus > 0 ? String(savedPlus) : "",
       }));
     }
     router.refresh();
@@ -223,6 +247,46 @@ export function SettingsForm({ settings }: { settings: Settings }) {
               }
             />
           </div>
+          <p className="mb-2 mt-3 text-[11px] text-slate-500">
+            Or base wholesale on the cost: Wholesale = Cost $ + this amount, rounded
+            up to .00 / .25 / .50 / .75. Example: Cost $4.10 and 0.50 → Wholesale
+            $4.75. When this is set, it is used instead of the % above. Type 0 to
+            turn it off.
+          </p>
+          <div className="desk-form-row">
+            <label htmlFor="wsCostPlus">Wholesale = Cost $ +</label>
+            <input
+              id="wsCostPlus"
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.wholesaleCostPlus}
+              placeholder="0"
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  wholesaleCostPlus: e.target.value,
+                })
+              }
+            />
+          </div>
+        </fieldset>
+
+        <fieldset className="desk-fieldset">
+          <legend>POS quantity</legend>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={unlimitedStock}
+              onChange={(e) => setUnlimitedStock(e.target.checked)}
+            />
+            Unlimited quantity — sell any amount, even when stock is 0
+          </label>
+          <p className="mt-1 text-[11px] text-slate-500">
+            On: the POS never stops a sale for stock. Stock still goes down and
+            stops at 0; units sold past it are costed at the item&apos;s cost. Off:
+            the POS only sells what is on hand.
+          </p>
         </fieldset>
 
         <fieldset className="desk-fieldset">

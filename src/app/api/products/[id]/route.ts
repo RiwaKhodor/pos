@@ -8,6 +8,7 @@ import { bustCache } from "@/lib/data-cache";
 import { forgetCatalogProduct, mirrorProductRecord, readCachedSettings, readProduct } from "@/lib/catalog-cache";
 import { filledWholesalePrice } from "@/lib/wholesale";
 import { notifyOwners } from "@/lib/push";
+import { setProductCostEur } from "@/lib/cost-eur";
 import { jsonMoney } from "@/lib/money";
 import { parseMaxDiscount } from "@/lib/price-tiers";
 import { isDbUnavailable } from "@/lib/db-unavailable";
@@ -156,7 +157,14 @@ export async function PATCH(request: Request, { params }: Params) {
       const pct = readCachedSettings()?.wholesaleOfNormalPercent || 0;
       const nextPrice = Number(data.price ?? before?.price ?? 0);
       const given = Number(data.wholesalePrice ?? before?.wholesalePrice ?? 0);
-      data.wholesalePrice = filledWholesalePrice(nextPrice, given, pct);
+      const nextCost = Number(data.cost ?? before?.cost ?? 0);
+      data.wholesalePrice = filledWholesalePrice(
+        nextPrice,
+        given,
+        pct,
+        nextCost,
+        readCachedSettings()?.wholesaleCostPlus || 0
+      );
     }
     if (body.onlinePrice !== undefined) data.onlinePrice = Number(body.onlinePrice || 0);
     if (body.retailPrice !== undefined) data.retailPrice = Number(body.retailPrice || 0);
@@ -349,6 +357,7 @@ export async function PATCH(request: Request, { params }: Params) {
     });
 
     if (product) {
+      if (body.costEur !== undefined) await setProductCostEur(id, body.costEur);
       mirrorProductRecord(product);
       noteItemChange(id, product.name, before, body);
     }

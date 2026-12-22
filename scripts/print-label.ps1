@@ -8,6 +8,20 @@ $job = Get-Content -Raw -Encoding UTF8 $JsonPath | ConvertFrom-Json
 $labels = @($job.labels)
 if ($labels.Count -lt 1) { throw "NO_LABELS" }
 
+# Label size from Settings (mm). Falls back to the original 40 x 30 mm roll.
+function Get-SizeValue($Value, [double]$Default, [double]$Min, [double]$Max) {
+  try { $n = [double]$Value } catch { return $Default }
+  if ($null -eq $Value -or [double]::IsNaN($n) -or $n -lt $Min -or $n -gt $Max) { return $Default }
+  return $n
+}
+$widthMm = Get-SizeValue $job.size.widthMm 40 20 100
+$heightMm = Get-SizeValue $job.size.heightMm 30 15 150
+$gapMm = Get-SizeValue $job.size.gapMm 2 0 10
+# The printer is 203 dpi = 8 dots per mm.
+$labelW = [int][Math]::Floor($widthMm * 8)
+$labelH = [int][Math]::Floor($heightMm * 8)
+$inv = [System.Globalization.CultureInfo]::InvariantCulture
+
 function Get-LabelPrinterName {
   $printers = @(Get-CimInstance Win32_Printer)
   $named = $printers | Where-Object { $_.Name -match "Label Printer|XP-365|365B" -and $_.Name -ne "POS-80" } | Select-Object -First 1
@@ -70,7 +84,7 @@ function Convert-TsplText([string]$Value, [int]$Max) {
 }
 
 function Get-CenterX([int]$widthDots) {
-  $x = [int]((320 - $widthDots) / 2)
+  $x = [int](($labelW - $widthDots) / 2)
   if ($x -lt 0) { return 0 }
   return $x
 }
@@ -100,7 +114,7 @@ function Get-BarcodeLayout([string]$Code) {
   }
   $modules = ($body * 11) + 13
   $narrow = 2
-  if (($modules * 2) -gt 270) { $narrow = 1 }
+  if (($modules * 2) -gt ($labelW - 50)) { $narrow = 1 }
   $width = $modules * $narrow
   return @{
     Type = $type
@@ -112,17 +126,25 @@ function Get-BarcodeLayout([string]$Code) {
 
 $printerName = Get-LabelPrinterName
 $ms = New-Object System.IO.MemoryStream
-Add-Ascii $ms "SIZE 40 mm, 30 mm`r`n"
-Add-Ascii $ms "GAP 2 mm, 0 mm`r`n"
+Add-Ascii $ms ([string]::Format($inv, "SIZE {0} mm, {1} mm`r`n", $widthMm, $heightMm))
+Add-Ascii $ms ([string]::Format($inv, "GAP {0} mm, 0 mm`r`n", $gapMm))
 Add-Ascii $ms "DIRECTION 1`r`n"
 Add-Ascii $ms "REFERENCE 0,0`r`n"
 Add-Ascii $ms "DENSITY 12`r`n"
 Add-Ascii $ms "SPEED 2`r`n"
 Add-Ascii $ms "CLS`r`n"
 
+# Name and price on top, barcode under them. The barcode grows with the label
+# height (100 dots on a 30 mm label) and keeps ~36 dots for its number below.
+$barcodeY = 58
+$barcodeH = [int][Math]::Min($labelH - $barcodeY - 36, [Math]::Round(100 * $labelH / 240))
+if ($barcodeH -lt 30) { $barcodeH = 30 }
+$nameMax = [int][Math]::Max(8, [Math]::Floor(($labelW - 8) / 12))
+$priceMax = [int][Math]::Max(6, [Math]::Floor(($labelW - 8) / 16))
+
 foreach ($label in $labels) {
-  $name = Convert-TsplText ([string]$label.name) 22
-  $price = Convert-TsplText ([string]$label.price) 12
+  $name = Convert-TsplText ([string]$label.name) $nameMax
+  $price = Convert-TsplText ([string]$label.price) $priceMax
   $code = Convert-TsplText ([string]$label.barcode) 20
   if (-not $code) { continue }
   $layout = Get-BarcodeLayout $code
@@ -131,7 +153,7 @@ foreach ($label in $labels) {
   Add-Ascii $ms "CLS`r`n"
   Add-Ascii $ms "TEXT $nameX,6,""2"",0,1,1,""$name""`r`n"
   Add-Ascii $ms "TEXT $priceX,28,""3"",0,1,1,""$price""`r`n"
-  Add-Ascii $ms ("BARCODE {0},58,""{1}"",100,1,0,{2},2,""{3}""`r`n" -f $layout.X, $layout.Type, $layout.Narrow, $layout.Data)
+  Add-Ascii $ms ("BARCODE {0},{1},""{2}"",{3},1,0,{4},2,""{5}""`r`n" -f $layout.X, $barcodeY, $layout.Type, $barcodeH, $layout.Narrow, $layout.Data)
   Add-Ascii $ms "PRINT 1`r`n"
 }
 

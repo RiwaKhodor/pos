@@ -17,6 +17,7 @@ export type ItemRow = {
   onlinePrice?: number;
   retailPrice?: number;
   cost: number;
+  costEur?: number;
   customsDuty: number;
   stock: number;
   lowStockAt: number;
@@ -221,7 +222,8 @@ export function ItemsList({
         "On Hand Qty",
         "Normal Price",
         "Wholesale Price",
-        "Cost",
+        "Cost €",
+        "Cost $",
         "Customs Duty",
         "Landed Cost",
         "Show in POS",
@@ -237,6 +239,7 @@ export function ItemsList({
         item.stock,
         item.price,
         item.wholesalePrice,
+        item.costEur || "",
         item.cost,
         item.customsDuty,
         item.cost + item.customsDuty,
@@ -333,7 +336,8 @@ export function ItemsList({
               <th>Wholesale</th>
               {canManage ? (
                 <>
-                  <th>Cost</th>
+                  <th>Cost €</th>
+                  <th>Cost $</th>
                   <th>Customs</th>
                   <th>Landed</th>
                 </>
@@ -345,7 +349,7 @@ export function ItemsList({
           <tbody>
             {items.length === 0 ? (
               <tr>
-                <td colSpan={canManage ? 16 : 13}>No items found.</td>
+                <td colSpan={canManage ? 17 : 13}>No items found.</td>
               </tr>
             ) : (
               items.map((item, index) => (
@@ -377,6 +381,9 @@ export function ItemsList({
                   </td>
                   {canManage ? (
                     <>
+                      <td className="report-amount">
+                        {item.costEur && item.costEur > 0 ? `€${item.costEur.toFixed(2)}` : "—"}
+                      </td>
                       <td className="report-amount">{formatAmount(item.cost)}</td>
                       <td className="report-amount">
                         {formatAmount(item.customsDuty)}

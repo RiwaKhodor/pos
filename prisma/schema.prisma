@@ -39,6 +39,7 @@ model Product {
   unit           String     @default("Pcs")
   price          Decimal    @db.Decimal(12, 2)
   cost           Decimal    @default(0) @db.Decimal(12, 2)
+  costEur        Decimal    @default(0) @db.Decimal(12, 2) // euro cost (dm / German shop price)
   customsDuty    Decimal    @default(0) @db.Decimal(12, 4) // per-unit customs duty
   wholesalePrice Decimal    @default(0) @db.Decimal(12, 2)
   onlinePrice    Decimal    @default(0) @db.Decimal(12, 2)
@@ -204,6 +205,8 @@ model StoreSettings {
   discAbove10000 Decimal @default(0) @db.Decimal(8, 4)
   // Wholesale unit = Normal × this % / 100 when the item has no wholesale price
   wholesaleOfNormalPercent Decimal @default(0) @db.Decimal(8, 4)
+  wholesaleCostPlus        Decimal @default(0) @db.Decimal(8, 2)
+  unlimitedStock           Boolean @default(false)
 }
 
 model PushSubscription {

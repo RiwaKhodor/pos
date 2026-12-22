@@ -16,6 +16,7 @@ import {
   withContainerCustoms,
 } from "@/lib/stock-lots";
 import { newStoreBarcode } from "@/lib/store-barcode";
+import { loadCostEurFor, setProductCostEur } from "@/lib/cost-eur";
 import { parseMaxDiscount } from "@/lib/price-tiers";
 import { isDbUnavailable } from "@/lib/db-unavailable";
 import { holdProduct } from "@/lib/offline-ops";
@@ -41,8 +42,18 @@ export async function GET(request: Request) {
       include: { category: true },
       orderBy: { name: "asc" },
     });
+    // Euro cost is read with SQL (the Prisma client may not know the column).
+    const eurById =
+      q && products.length <= 50
+        ? await loadCostEurFor(products.map((product) => product.id))
+        : new Map<string, number>();
 
-    return jsonMoney({ products });
+    return jsonMoney({
+      products: products.map((product) => ({
+        ...product,
+        costEur: eurById.get(product.id) || 0,
+      })),
+    });
   } catch (error) {
     return authErrorResponse(error);
   }
@@ -63,7 +74,9 @@ export async function POST(request: Request) {
     const wholesalePrice = filledWholesalePrice(
       price,
       Number(body.wholesalePrice ?? 0),
-      readCachedSettings()?.wholesaleOfNormalPercent || 0
+      readCachedSettings()?.wholesaleOfNormalPercent || 0,
+      Number.isNaN(cost) ? 0 : cost,
+      readCachedSettings()?.wholesaleCostPlus || 0
     );
     const onlinePrice = Number(body.onlinePrice ?? 0);
     const retailPrice = Number(body.retailPrice ?? 0);
@@ -194,6 +207,7 @@ export async function POST(request: Request) {
     });
 
     if (product) {
+      if (body.costEur !== undefined) await setProductCostEur(product.id, body.costEur);
       mirrorProductRecord(product);
       notifyOwners({
         title: "Product update",

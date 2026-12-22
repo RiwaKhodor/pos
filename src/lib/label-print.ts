@@ -3,6 +3,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 import { code128Bars } from "@/lib/code128";
+import { readLabelSize } from "@/lib/label-size";
 
 export type LabelToPrint = {
   name: string;
@@ -26,7 +27,7 @@ export function printLabelsWindows(labels: LabelToPrint[]) {
     ...label,
     bars: code128Bars(label.barcode, 0),
   }));
-  fs.writeFileSync(jsonPath, JSON.stringify({ labels: prepared }), "utf8");
+  fs.writeFileSync(jsonPath, JSON.stringify({ labels: prepared, size: readLabelSize() }), "utf8");
 
   const args = [
     "-NoProfile",

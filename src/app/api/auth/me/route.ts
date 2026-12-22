@@ -3,7 +3,7 @@ import { getStoreSettings } from "@/lib/store";
 import { jsonMoney } from "@/lib/money";
 import { DEFAULT_USD_TO_LBP } from "@/lib/fx";
 import { isDbUnavailable } from "@/lib/db-unavailable";
-import { readCachedSettings } from "@/lib/catalog-cache";
+import { loadUnlimitedStock, loadWholesaleCostPlus, readCachedSettings } from "@/lib/catalog-cache";
 import { percentsFromSettings } from "@/lib/price-tiers";
 
 export async function GET() {
@@ -46,6 +46,8 @@ export async function GET() {
         Number(cached?.wholesaleOfNormalPercent) ||
         settings.wholesaleOfNormalPercent ||
         0,
+      wholesaleCostPlus: await loadWholesaleCostPlus(),
+      unlimitedStock: await loadUnlimitedStock(),
     });
   } catch (error) {
     return authErrorResponse(error);

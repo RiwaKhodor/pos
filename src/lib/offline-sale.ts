@@ -168,7 +168,8 @@ export function completeSaleLocally(input: {
       if (!product || !product.active || !product.showInPos) {
         throw new Error("PRODUCT_MISSING");
       }
-      if (product.trackQty && product.stock < quantity) {
+      // Preferences → Unlimited quantity lets the POS sell past the stock on hand.
+      if (product.trackQty && !settings?.unlimitedStock && product.stock < quantity) {
         throw new Error(`INSUFFICIENT_STOCK:${product.name}`);
       }
       const wholesale = wholesaleUnitPrice(
@@ -515,7 +516,11 @@ export function restoreLocalSaleStock(
       lot.quantity += alloc.quantity;
       restored += alloc.quantity;
     }
-    const leftover = item.quantity - restored;
+    // Units sold past the stock on hand have no lot; they are not added back.
+    const oversold = (item.allocations || [])
+      .filter((alloc) => !alloc.stockLotId)
+      .reduce((sum, alloc) => sum + alloc.quantity, 0);
+    const leftover = item.quantity - restored - oversold;
     if (leftover > 0) {
       const lot = product.lots[0];
       if (lot) lot.quantity += leftover;

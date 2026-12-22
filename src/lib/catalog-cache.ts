@@ -52,6 +52,10 @@ export type CachedSettings = {
   discAbove7000: number;
   discAbove10000: number;
   wholesaleOfNormalPercent: number;
+  /** Wholesale = Cost $ + this amount (0 = off, use the % rule). */
+  wholesaleCostPlus?: number;
+  /** POS sells any quantity, even past the stock on hand. */
+  unlimitedStock?: boolean;
 };
 
 type ProductRow = {
@@ -143,7 +147,40 @@ export function readCachedSettings(): CachedSettings | null {
     discAbove7000: parsed.discAbove7000 || 0,
     discAbove10000: parsed.discAbove10000 || 0,
     wholesaleOfNormalPercent: parsed.wholesaleOfNormalPercent || 0,
+    wholesaleCostPlus: parsed.wholesaleCostPlus || 0,
+    unlimitedStock: parsed.unlimitedStock === true,
   };
+}
+
+let unlimitedColumnReady = false;
+
+/** POS sells any quantity when this is on. The database value wins. */
+export async function loadUnlimitedStock() {
+  let cached = false;
+  try {
+    cached = readCachedSettings()?.unlimitedStock === true;
+  } catch {
+    cached = false;
+  }
+  if (!unlimitedColumnReady) {
+    try {
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "StoreSettings" ADD COLUMN IF NOT EXISTS "unlimitedStock" BOOLEAN NOT NULL DEFAULT false`
+      );
+      unlimitedColumnReady = true;
+    } catch {
+      /* offline */
+    }
+  }
+  try {
+    const rows = (await prisma.$queryRawUnsafe(
+      `SELECT "unlimitedStock" AS enabled FROM "StoreSettings" WHERE id = 'default'`
+    )) as { enabled: unknown }[];
+    if (rows[0]) return rows[0].enabled === true;
+  } catch {
+    /* offline */
+  }
+  return cached;
 }
 
 /** Prisma client may omit this column; read SQL / local cache so it is not wiped to 0. */
@@ -159,11 +196,41 @@ export async function loadWholesaleOfNormalPercent() {
       `SELECT "wholesaleOfNormalPercent" AS pct FROM "StoreSettings" WHERE id = 'default'`
     )) as { pct: unknown }[];
     if (rows[0] && rows[0].pct != null) {
-      const n = toNum(rows[0].pct);
-      if (n > 0) return Math.min(100, n);
-      if (cached > 0) return cached;
-      return 0;
+      // The database value wins, so 0 really turns the % rule off. (Saving Preferences
+      // with an empty box keeps the saved value, so it is no longer wiped by accident.)
+      return Math.min(100, Math.max(0, toNum(rows[0].pct)));
     }
+  } catch {
+    /* column missing, or database is offline */
+  }
+  return cached;
+}
+
+let costPlusColumnReady = false;
+
+/** Wholesale = Cost $ + this amount. The database value wins (0 turns it off). */
+export async function loadWholesaleCostPlus() {
+  let cached = 0;
+  try {
+    cached = readCachedSettings()?.wholesaleCostPlus || 0;
+  } catch {
+    cached = 0;
+  }
+  if (!costPlusColumnReady) {
+    try {
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE "StoreSettings" ADD COLUMN IF NOT EXISTS "wholesaleCostPlus" DECIMAL(8,2) NOT NULL DEFAULT 0`
+      );
+      costPlusColumnReady = true;
+    } catch {
+      /* offline */
+    }
+  }
+  try {
+    const rows = (await prisma.$queryRawUnsafe(
+      `SELECT "wholesaleCostPlus" AS plus FROM "StoreSettings" WHERE id = 'default'`
+    )) as { plus: unknown }[];
+    if (rows[0]) return Math.max(0, toNum(rows[0].plus));
   } catch {
     /* column missing, or database is offline */
   }
@@ -1154,6 +1221,8 @@ export async function refreshCatalogFromSupabase() {
       discAbove7000: toNum(settings?.discAbove7000),
       discAbove10000: toNum(settings?.discAbove10000),
       wholesaleOfNormalPercent: await loadWholesaleOfNormalPercent(),
+      wholesaleCostPlus: await loadWholesaleCostPlus(),
+      unlimitedStock: await loadUnlimitedStock(),
     };
     db.prepare(
       "INSERT INTO settings_cache (id, json) VALUES ('default', ?) ON CONFLICT(id) DO UPDATE SET json = excluded.json"

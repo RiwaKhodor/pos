@@ -274,6 +274,13 @@ export async function syncProductLots(
   if (remove.length > 0) {
     await tx.stockLot.deleteMany({ where: { id: { in: remove } } });
   }
+  // Quantity 0 and no container keeps no stock row, but the cost typed for the item
+  // must still be saved (it used to be dropped and the list showed the old cost or 0).
+  if (keep.size === 0 && rows[0]) {
+    const cost = Number.isFinite(rows[0].cost) ? rows[0].cost : 0;
+    const customsDuty = Number.isFinite(rows[0].customsDuty) ? rows[0].customsDuty : 0;
+    await tx.product.update({ where: { id: productId }, data: { cost, customsDuty } });
+  }
   await refreshProductFromLots(tx, productId);
 }
 
@@ -359,6 +366,8 @@ export async function restoreSaleItemStock(
   }
 
   for (const allocation of item.allocations) {
+    // Units sold past the stock on hand (no lot) never existed: do not add them back.
+    if (!allocation.stockLotId) continue;
     if (allocation.stockLotId) {
       const lot = await tx.stockLot.findUnique({
         where: { id: allocation.stockLotId },
